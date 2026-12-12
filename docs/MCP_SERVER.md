@@ -484,3 +484,53 @@ Chromium으로 녹화한다. Native는 local fake Appium W3C server가 반환한
 세로 MP4를 Android worker가 처리한다. 세 결과물 모두 최종 해상도가
 `1920x1080`인지 확인한다. 실제 Emulator/APK smoke test는 Android
 SDK와 Appium이 설치된 host에서 별도로 실행해야 한다.
+
+## 제작 단계 (편집·점검)
+
+녹화 뒤의 원고, 편집, 납품 전 점검을 돕는 tool이다. 전체 설계와 남은 단계는
+[제작 단계 확장 설계](PRODUCTION_DESIGN.md)를 본다.
+
+| tool | 하는 일 |
+|---|---|
+| `get_production_runtime_status` | Node.js, FFmpeg, 음성 인식 CLI, 템플릿이 있는지 확인하고 제작 guide 경로를 돌려준다. 아무것도 설치하지 않는다. |
+| `create_production_project` | Remotion 편집 템플릿(`src/demo_video_mcp/production_assets/template`)을 제작 폴더 아래 새 폴더로 복사한다. `theme_path`를 주면 테마 JSON을 기본 테마에 덮어쓴다. |
+| `check_production` | 렌더한 MP4에서 원고 대조, 음량, 검은 화면, 길이를 재고 자막 확인용 정지 화면 모음을 만든다. |
+| `validate_production_scenario` | 프로젝트의 `scenario.md`에서 장면별 내레이션 문장을 읽어 길이를 추정하고 문제를 보고한다. 장면 코드가 읽는 `src/script.json`을 쓰고, 합성에 필요한 원고 hash와 글자 수를 돌려준다. |
+| `import_production_footage` | 성공한 녹화 job의 `video.mp4`나 허용된 경로의 MP4를 프로젝트의 클립으로 복사한다. 크기, 길이와 녹화 step의 시작 시각(mark)을 `src/clips.json`에 등록한다. |
+| `synthesize_narration` | 운영체제 내장 음성(무료)으로 문장별 음성을 만들고 음량을 맞춘다. 검사 때 받은 원고 hash가 현재 원고와 다르면 거부한다. |
+| `split_narration` | 다른 도구로 만든 음성 파일 하나를 가장 긴 쉼에서 문장별로 자른다. 쉼이 모자라면 아무것도 쓰지 않고 찾은 쉼을 돌려준다. |
+| `patch_narration` | 기존 음성의 시간 구간을 이어 붙여 한 문장만 다시 만든다. |
+| `render_production` | 프로젝트를 백그라운드에서 렌더하고 render id를 돌려준다. 의존성은 사용자가 `npm install`로 미리 설치한다. |
+| `get_production_render` | 렌더가 진행 중인지, 끝났는지, 실패했는지와 결과 경로를 돌려준다. |
+
+호출 순서는 다음과 같다.
+
+1. `get_production_runtime_status`로 환경을 확인하고, 돌려받은 경로의 제작 guide 색인을 `read_video_guide`로 읽는다.
+2. `create_production_project`로 프로젝트를 만들고 `scenario.md`를 쓴다.
+3. `validate_production_scenario`로 원고를 검사한다. 문구를 고칠 때마다 다시 실행한다.
+4. 제품 화면을 쓰는 장면이 있으면 녹화 job을 끝낸 뒤 `import_production_footage`로 클립을 가져온다. 장면 코드는 mark 이름으로 녹화 안의 시점을 가리킨다.
+5. `render_production`으로 무음 판을 만든다. 장면을 만들지 않아도 제목과 자막만 있는 기본 장면으로 전체가 렌더된다.
+6. 사용자가 무음 판을 확정한 뒤 `synthesize_narration`(내장 음성) 또는 `split_narration`(다른 도구의 음성)을 실행한다.
+7. 다시 렌더하고 `check_production`을 실행한다. 한 문장만 틀렸으면 `patch_narration`으로 고친다.
+
+유료 음성은 이 서버가 합성하지 않는다. 호스트가 다른 도구로 합성하기 전에 글자 수와 비용을 사용자에게 알리고 승인을 받은 뒤, 결과 파일을 `split_narration`으로 등록한다. 음성 파일을 덮어쓰기 전에는 `public/audio/_backup/`에 이전 파일을 남긴다.
+
+### 환경 변수
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `DEMO_VIDEO_PRODUCTION_ROOTS` | `<data root>/productions` | 편집 프로젝트를 만들고 점검 대상 영상을 읽는 폴더. 첫 번째 경로에 새 프로젝트를 만든다. |
+| `DEMO_VIDEO_STT_BIN` | `PATH`의 `whisper-cli` 또는 `whisper-cpp` | whisper.cpp 호환 음성 인식 CLI |
+| `DEMO_VIDEO_STT_MODEL` | 없음 | 음성 인식 모델 파일. 없으면 원고 대조를 `skipped`로 보고한다. |
+
+`check_production`의 `video_path`와 `script_path`는 제작 폴더나
+`DEMO_VIDEO_ALLOWED_ROOTS` 아래에 있어야 한다. 결과와 정지 화면은
+`<data root>/production-checks/`에 저장한다.
+
+### 점검 결과 읽기
+
+각 점검은 `pass`, `warn`, `fail`, `skipped`, `review` 중 하나를 돌려준다.
+`review`는 호스트 모델이나 사람이 정지 화면 모음을 직접 봐야 한다는 뜻이다.
+점검은 억양, 속도, 이어 붙인 곳의 자연스러움을 판정하지 못한다. 읽는 법은
+제작 guide의 `qa-checklist.md`에 있다.
+

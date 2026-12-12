@@ -228,7 +228,10 @@ class VideoService:
     def read_guide(self, path: str) -> Dict[str, Any]:
         requested = allowed_path(
             Path(path),
-            self.settings.allowed_guide_roots,
+            (
+                *self.settings.allowed_guide_roots,
+                self.settings.production_guides_dir,
+            ),
         )
         try:
             requested.relative_to(self.settings.data_root.resolve())

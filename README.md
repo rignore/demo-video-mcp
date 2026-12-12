@@ -14,6 +14,8 @@ Codex와 Claude Code에서 tool로 호출한다.
 - 전체 flow의 자막 필요성 판단 및 화면별 자막 storyboard 승인
 - 녹화 timeline 기반 WebVTT와 burned-in 자막 MP4 생성
 - 제품별 guide, scenario, action을 plugin으로 분리
+- 녹화 뒤 제작 단계: 원고·장면 작성 guide, Remotion 편집 템플릿,
+  납품 전 점검(원고 대조, 음량, 검은 화면, 길이, 자막 화면 표본)
 
 ## 시작하기
 
@@ -49,6 +51,8 @@ claude mcp add --transport stdio --scope user \
 - `src/demo_video_mcp`: 제품에 종속되지 않는 MCP core
 - `plugins/generic-web`: 범용 웹 plugin
 - `plugins/protectgo`: 선택형 제품 plugin 예시
+- `src/demo_video_mcp/production_assets/guides`: 원고, 장면, 음성, 점검 guide
+- `src/demo_video_mcp/production_assets/template`: Remotion 편집 프로젝트 템플릿
 - `mcp-config`: MCP client 설정 예시
 - `tests`: unit 및 recording integration test
 

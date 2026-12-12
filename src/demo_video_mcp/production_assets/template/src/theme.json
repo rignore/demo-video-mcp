@@ -1,0 +1,21 @@
+{
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "colors": {
+    "bg": "#FFFFFF",
+    "text": "#F5F5F2",
+    "sub": "#B6BCB6",
+    "grid": "#D1D5DB",
+    "risk": "#E5604F",
+    "paper": "#F1F3F5",
+    "ink": "#1F2933",
+    "inkSub": "#52606D",
+    "brand": "#2563EB",
+    "riskInk": "#B42318",
+    "paperRule": "#DDE1E6"
+  },
+  "fontFamily": "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif",
+  "fontFile": null,
+  "brand": ""
+}
