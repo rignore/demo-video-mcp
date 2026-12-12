@@ -22,4 +22,10 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-demo_video_mcp = ["schemas/*.json"]
+demo_video_mcp = [
+  "schemas/*.json",
+  "production_assets/guides/*.md",
+  "production_assets/template/**/*",
+  "production_assets/template/.gitignore",
+  "production_assets/template/public/.gitkeep",
+]

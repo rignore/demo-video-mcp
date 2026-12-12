@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Tuple
+from typing import Iterable, Optional, Tuple
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -33,6 +33,9 @@ class Settings:
     allow_file_urls: bool
     appium_server_url: str = "http://127.0.0.1:4723"
     native_app_max_bytes: int = 2_000_000_000
+    production_roots: Tuple[Path, ...] = ()
+    stt_bin: Optional[str] = None
+    stt_model: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -53,6 +56,10 @@ class Settings:
             os.environ.get("DEMO_VIDEO_ALLOWED_ROOTS"),
             [project_root],
         )
+        production_roots = _resolved_paths(
+            os.environ.get("DEMO_VIDEO_PRODUCTION_ROOTS"),
+            [data_root / "productions"],
+        )
         return cls(
             project_root=project_root,
             data_root=data_root,
@@ -71,7 +78,22 @@ class Settings:
                     "2000000000",
                 )
             ),
+            production_roots=production_roots,
+            stt_bin=os.environ.get("DEMO_VIDEO_STT_BIN") or None,
+            stt_model=os.environ.get("DEMO_VIDEO_STT_MODEL") or None,
         )
+
+    @property
+    def production_template_dir(self) -> Path:
+        return PACKAGE_DIR / "production_assets" / "template"
+
+    @property
+    def production_guides_dir(self) -> Path:
+        return PACKAGE_DIR / "production_assets" / "guides"
+
+    @property
+    def effective_production_roots(self) -> Tuple[Path, ...]:
+        return self.production_roots or (self.data_root / "productions",)
 
     def ensure_runtime_dirs(self) -> None:
         for directory in (

@@ -7,6 +7,19 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from .errors import NotFoundError, ValidationError
+from .footage import import_production_footage
+from .narration import (
+    patch_narration,
+    split_narration,
+    synthesize_narration,
+    validate_production_scenario,
+)
+from .render import get_production_render, render_production
+from .production import (
+    check_production,
+    create_production_project,
+    production_runtime_status,
+)
 from .protocol import StdioMCPServer
 from .service import VideoService
 
@@ -755,6 +768,246 @@ TOOLS: List[Dict[str, Any]] = [
             open_world=False,
         ),
     },
+    {
+        "name": "get_production_runtime_status",
+        "title": "Check production runtime",
+        "description": (
+            "Check Node.js, FFmpeg, the speech-to-text CLI, and the project "
+            "template for the editing stage, and list the production guide "
+            "paths to read with read_video_guide. Installs nothing."
+        ),
+        "inputSchema": _object_schema({}),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Check production runtime",
+            read_only=True,
+            destructive=False,
+            idempotent=True,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "create_production_project",
+        "title": "Create editing project",
+        "description": (
+            "Copy the Remotion editing template into a new folder under the "
+            "production root. Optionally merge a theme JSON from an allowed "
+            "root. Fails if the project already exists. Does not install "
+            "dependencies."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                },
+                "theme_path": {"type": "string"},
+            },
+            ["name"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Create editing project",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "check_production",
+        "title": "Run pre-delivery checks",
+        "description": (
+            "Measure a rendered MP4 before delivery: narration against the "
+            "script (needs a speech-to-text CLI), loudness, black frames, "
+            "stream and planned duration, and a still sheet taken mid-"
+            "sentence for caption review. Returns numbers and file paths; "
+            "it cannot judge intonation or splice quality. Takes about as "
+            "long as the video when transcription runs."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "video_path": {"type": "string"},
+                "script": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "script_path": {"type": "string"},
+                "planned_seconds": {"type": "number", "minimum": 1},
+                "language": {"type": "string"},
+                "loudness_target": {
+                    "type": "number",
+                    "minimum": -30,
+                    "maximum": -8,
+                },
+                "sample_count": {
+                    "type": "integer",
+                    "minimum": 4,
+                    "maximum": 60,
+                },
+            },
+            ["video_path"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Run pre-delivery checks",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "validate_production_scenario",
+        "title": "Validate scenario",
+        "description": (
+            "Read the project's scenario.md (or scenario_path), extract the narration sentences of each scene, estimate spoken length per sentence and scene, and report problems: missing or repeated sentence ids, sentences too long to hold one screen change, decimal points that break sentence splitting, and a total over the target length. Writes src/script.json for the scenes to read and returns the script hash that synthesize_narration requires, plus the character count for a voice estimate."
+        ),
+        "inputSchema": _object_schema(
+            {"project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "scenario_path": {"type": "string"}, "target_seconds": {"type": "number", "minimum": 1}},
+            ["project"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Validate scenario",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "synthesize_narration",
+        "title": "Synthesize narration",
+        "description": (
+            "Synthesize every narration sentence (or only sentence_ids) with the free operating system voice, normalise loudness, and write the audio files and src/narration.json. Requires the script_hash returned by validate_production_scenario for the current scenario; a changed script is rejected. Call it once, after the user has confirmed the silent cut. Existing files are backed up first. Voices from other tools are registered with split_narration instead."
+        ),
+        "inputSchema": _object_schema(
+            {"project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "script_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}, "provider": {"type": "string", "enum": ["system"]}, "voice": {"type": "string"}, "rate": {"type": "integer", "minimum": 80, "maximum": 400}, "sentence_ids": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,31}$"}}, "scenario_path": {"type": "string"}},
+            ["project", "script_hash"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Synthesize narration",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "split_narration",
+        "title": "Split narration audio",
+        "description": (
+            "Register audio made with another tool: cut one audio file into sentences at its longest pauses, name the pieces by sentence_ids in spoken order, and update src/narration.json. Returns the pauses it found without writing anything when there are fewer pauses than sentence boundaries. Existing files are backed up first."
+        ),
+        "inputSchema": _object_schema(
+            {"project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "audio_path": {"type": "string"}, "sentence_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,31}$"}}, "minimum_pause_seconds": {"type": "number", "minimum": 0.1, "maximum": 5}, "noise_db": {"type": "number", "minimum": -60, "maximum": -10}, "gain_db": {"type": "number", "minimum": -20, "maximum": 20}},
+            ["project", "audio_path", "sentence_ids"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Split narration audio",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "patch_narration",
+        "title": "Patch one sentence",
+        "description": (
+            "Rebuild one sentence's audio from time ranges of existing audio (other sentences of the project or a file under an allowed root), so a single wrong word can be replaced without resynthesising the scene. Each part takes sentence_id or audio_path, optional start, end and gain_db. The previous file is backed up. A person must listen to the result."
+        ),
+        "inputSchema": _object_schema(
+            {"project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "sentence_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,31}$"}, "parts": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "properties": {"sentence_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,31}$"}, "audio_path": {"type": "string"}, "start": {"type": "number", "minimum": 0}, "end": {"type": "number", "minimum": 0}, "gain_db": {"type": "number", "minimum": -20, "maximum": 20}}, "additionalProperties": False}}},
+            ["project", "sentence_id", "parts"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Patch one sentence",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "import_production_footage",
+        "title": "Import footage",
+        "description": (
+            "Copy a recording into an editing project as a clip: the "
+            "video.mp4 of a succeeded recording job (job_id), or an MP4 "
+            "under an allowed root (video_path). Writes "
+            "public/capture/<name>.mp4 and registers the clip's size, "
+            "length, and marks in src/clips.json. Marks are the recording "
+            "job's step ids with their start times, so scenes can refer to "
+            "moments in the recording by name."
+        ),
+        "inputSchema": _object_schema(
+            {
+                "project": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                },
+                "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                },
+                "job_id": {"type": "string"},
+                "video_path": {"type": "string"},
+                "replace": {"type": "boolean"},
+            },
+            ["project", "name"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Import footage",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "render_production",
+        "title": "Render editing project",
+        "description": (
+            "Start rendering the project's composition to out/<output_name>.mp4 in the background and return a render id. Requires Node.js and dependencies already installed in the project; the server downloads nothing. One render per project at a time."
+        ),
+        "inputSchema": _object_schema(
+            {"project": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "output_name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}, "composition": {"type": "string"}, "concurrency": {"type": "integer", "minimum": 1, "maximum": 16}},
+            ["project"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Render editing project",
+            read_only=False,
+            destructive=False,
+            idempotent=False,
+            open_world=False,
+        ),
+    },
+    {
+        "name": "get_production_render",
+        "title": "Get render status",
+        "description": (
+            "Return whether a render is running, succeeded, or failed, with the output path on success and the end of the log on failure."
+        ),
+        "inputSchema": _object_schema(
+            {"render_id": {"type": "string", "pattern": "^[a-f0-9]{12}$"}},
+            ["render_id"],
+        ),
+        "outputSchema": OBJECT_OUTPUT,
+        "annotations": _annotations(
+            title="Get render status",
+            read_only=True,
+            destructive=False,
+            idempotent=True,
+            open_world=False,
+        ),
+    },
 ]
 
 
@@ -795,6 +1048,22 @@ tokens, signing keys, or file bytes in MCP arguments. Native Android recording
 uses Appium UiAutomator2 on an emulator and produces a 1920x1080 MP4. iOS
 .app.zip registration is supported as a future-facing artifact contract, but
 the XCUITest execution backend is not implemented.
+
+For a narrated or edited video (product introduction, document explainer),
+recording is only the footage step. Call get_production_runtime_status, read
+the listed production guides with read_video_guide, and follow their order:
+message design, scenario, silent cut, voice synthesis once at the end, then
+check_production on the rendered MP4. The tools follow that order:
+create_production_project, validate_production_scenario after every wording
+change, import_production_footage for each recording used as a clip,
+render_production for the silent cut, synthesize_narration (free
+system voice) or split_narration (audio from another tool) only after the
+user has confirmed the silent cut, render_production again, check_production,
+and patch_narration for a single wrong sentence. Before any paid synthesis
+outside this server, tell the user the character count and get approval. Narration states the situation, the
+problem, and how it is resolved; it does not read what is on screen. Never
+describe a skipped check as passed, and tell the user which timestamps a
+person still has to listen to.
 """.strip()
 
 
@@ -950,6 +1219,85 @@ class MCPApplication:
         if name == "list_video_artifacts":
             return self.service.list_artifacts(
                 _required_string(arguments, "job_id")
+            )
+        if name == "get_production_runtime_status":
+            return production_runtime_status(self.service.settings)
+        if name == "create_production_project":
+            return create_production_project(
+                self.service.settings,
+                name=_required_string(arguments, "name"),
+                theme_path=arguments.get("theme_path"),
+            )
+        if name == "check_production":
+            return check_production(
+                self.service.settings,
+                video_path=_required_string(arguments, "video_path"),
+                script=arguments.get("script"),
+                script_path=arguments.get("script_path"),
+                planned_seconds=arguments.get("planned_seconds"),
+                language=arguments.get("language", "auto"),
+                loudness_target=arguments.get("loudness_target", -16.0),
+                sample_count=arguments.get("sample_count", 24),
+            )
+        if name == "validate_production_scenario":
+            return validate_production_scenario(
+                self.service.settings,
+                project=_required_string(arguments, "project"),
+                scenario_path=arguments.get("scenario_path"),
+                target_seconds=arguments.get("target_seconds"),
+            )
+        if name == "synthesize_narration":
+            return synthesize_narration(
+                self.service.settings,
+                project=_required_string(arguments, "project"),
+                script_hash=_required_string(arguments, "script_hash"),
+                provider=arguments.get("provider", "system"),
+                voice=arguments.get("voice"),
+                rate=arguments.get("rate"),
+                sentence_ids=arguments.get("sentence_ids"),
+                scenario_path=arguments.get("scenario_path"),
+            )
+        if name == "split_narration":
+            return split_narration(
+                self.service.settings,
+                project=_required_string(arguments, "project"),
+                audio_path=_required_string(arguments, "audio_path"),
+                sentence_ids=arguments.get("sentence_ids") or [],
+                minimum_pause_seconds=arguments.get(
+                    "minimum_pause_seconds", 0.5
+                ),
+                noise_db=arguments.get("noise_db", -35.0),
+                gain_db=arguments.get("gain_db", 0.0),
+            )
+        if name == "patch_narration":
+            return patch_narration(
+                self.service.settings,
+                project=_required_string(arguments, "project"),
+                sentence_id=_required_string(arguments, "sentence_id"),
+                parts=arguments.get("parts") or [],
+            )
+        if name == "import_production_footage":
+            return import_production_footage(
+                self.service.settings,
+                self.service.store,
+                project=_required_string(arguments, "project"),
+                name=_required_string(arguments, "name"),
+                job_id=arguments.get("job_id"),
+                video_path=arguments.get("video_path"),
+                replace=bool(arguments.get("replace", False)),
+            )
+        if name == "render_production":
+            return render_production(
+                self.service.settings,
+                project=_required_string(arguments, "project"),
+                output_name=arguments.get("output_name", "video"),
+                composition=arguments.get("composition", "Video"),
+                concurrency=arguments.get("concurrency", 4),
+            )
+        if name == "get_production_render":
+            return get_production_render(
+                self.service.settings,
+                render_id=_required_string(arguments, "render_id"),
             )
         raise NotFoundError(f"tool not found: {name}")
 
